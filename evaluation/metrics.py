@@ -1,10 +1,12 @@
-"""Explicit, versioned evaluation rules; no substring or token-F1 credit."""
+"""Versioned benchmark-specific scoring; MME follows its pinned official parser."""
 from __future__ import annotations
 
 import re
 from functools import lru_cache
 
-CHOICE_PROTOCOL = "choice-set-exact-or-exact-option-text-v1"
+from .mme_official import MME_PROTOCOL, mme_official_match
+
+CHOICE_PROTOCOL = "choice-set-exact-or-exact-option-text-compact-v2"
 WORDNET_PROTOCOL = "lowercase-exact-or-wordnet-lemma-path>=0.8-v1"
 
 
@@ -27,6 +29,11 @@ def _choice_labels(text: str, option_count: int) -> set[str]:
     ).strip()
     compact = value.strip("<>[](){} .")
     compact = re.sub(r"\band\b", ",", compact, flags=re.I)
+    # XLRS supplies compact multi-select labels such as BCD. Preserve exact
+    # set equality: BCD and B,C,D denote the same answer, not partial credit.
+    if re.fullmatch(r"[A-Z]{2,}", compact):
+        labels = set(compact)
+        return labels if len(labels) == len(compact) and labels <= valid else set()
     if re.fullmatch(r"[A-Za-z](?:[\s,;/+&]+[A-Za-z])*", compact):
         labels = {x.upper() for x in re.findall(r"[A-Za-z]", compact)}
         return labels if labels <= valid else set()
@@ -81,10 +88,12 @@ def wordnet_match(pred: str, gt: str) -> tuple[bool, str]:
 
 
 def build_scorer(dataset_name: str):
-    key = dataset_name.lower().replace("_", "-")
+    key = dataset_name.strip().lower().replace("_", "-")
     if key in {"lrs-gro", "lrsgro"}:
         _wordnet_resources()
         return (lambda pred, sample: wordnet_match(pred, sample.answer)), WORDNET_PROTOCOL
-    if key in {"xlrs-bench", "xlrs", "xlrs-bench-lite", "mme-realworld-rs", "mme-rs", "mme-realworld"}:
+    if key in {"mme-realworld-rs", "mme-rs", "mme-realworld"}:
+        return (lambda pred, sample: mme_official_match(pred, sample.answer, sample.options)), MME_PROTOCOL
+    if key in {"xlrs-bench", "xlrs", "xlrs-bench-lite"}:
         return (lambda pred, sample: multiple_choice_match(pred, sample.answer, sample.options)), CHOICE_PROTOCOL
     raise ValueError(f"No scoring protocol for {dataset_name!r}")

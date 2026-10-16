@@ -34,12 +34,13 @@ def main() -> None:
         parser.error("--limit must be -1 (all samples) or a positive integer")
 
     from benchmarks.factory import build_dataset
-    from evaluation.metrics import CHOICE_PROTOCOL, build_scorer, multiple_choice_match
+    from evaluation.metrics import CHOICE_PROTOCOL, MME_PROTOCOL, build_scorer
     from evaluation.runner import EvaluationRunner, preflight_output_dir
     from gazeearth.anchors import AnchorConfig
     from gazeearth.config import load_config
     from gazeearth.model_factory import build_vlm
-    from gazeearth.pipeline import ANSWER_PROTOCOL_ID, STAGES, FocusConfig, GazeEarthPipeline
+    from gazeearth.pipeline import ANSWER_PROTOCOL_ID, LEGACY_ANSWER_PROTOCOL_ID, STAGES, FocusConfig, GazeEarthPipeline
+    from gazeearth.answer_protocols import grounded_prompt
     from gazeearth.selector import FixedGridSelector, SelectorConfig
     from gazeearth.topology_focus import PROTOCOL_ID
 
@@ -71,13 +72,17 @@ def main() -> None:
         for image_path in sample.image_paths:
             if not Path(image_path).is_file():
                 raise FileNotFoundError(image_path)
-        if scoring_protocol == CHOICE_PROTOCOL:
-            multiple_choice_match(sample.answer, sample.answer, sample.options)
+        if scoring_protocol in {CHOICE_PROTOCOL, MME_PROTOCOL}:
+            scorer(sample.answer, sample)
     seed = int(cfg.get("seed", 0))
     random.seed(seed)
     import numpy as np
     np.random.seed(seed)
     answer_template = GazeEarthPipeline.answer_prompt("{question}")
+    answer_protocol = LEGACY_ANSWER_PROTOCOL_ID
+    if method == "gazeearth":
+        answer_template = grounded_prompt(answer_template)
+        answer_protocol = ANSWER_PROTOCOL_ID
     selector_template = FixedGridSelector(None, selector_cfg).prompt("{question}", 1)
     source_hashes = {
         str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -118,7 +123,7 @@ def main() -> None:
         "anchor": anchor_cfg.__dict__,
         "dataset": cfg.get("dataset", {}),
         "protocol": PROTOCOL_ID,
-        "answer_protocol": ANSWER_PROTOCOL_ID,
+        "answer_protocol": answer_protocol,
         "training_free": True,
         "dataset_specific_inference_branch": False,
     }

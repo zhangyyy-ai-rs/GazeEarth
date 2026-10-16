@@ -15,8 +15,6 @@ except ImportError:  # pragma: no cover
     def tqdm(iterable, **_kwargs):
         return iterable
 
-from .metrics import multiple_choice_match, open_ended_match
-
 OUTPUT_FILES = ("predictions.jsonl", "traces.jsonl", "results.json", "run_manifest.json")
 
 
@@ -116,8 +114,10 @@ class EvaluationRunner:
         resume: bool = False,
         overwrite: bool = False,
         scorer=None,
-        scoring_protocol: str = "normalized-exact-unit-test-v1",
+        scoring_protocol: str | None = None,
     ) -> None:
+        if scorer is None or not scoring_protocol:
+            raise ValueError("A benchmark-specific scorer and scoring_protocol are required")
         self.pipeline = pipeline
         self.dataset = dataset
         self.output_dir = Path(output_dir)
@@ -146,6 +146,13 @@ class EvaluationRunner:
                 raise ValueError(f"resume output is not a prefix of the current dataset at row {index}")
             if record.get("prompt_question") not in (None, sample.prompt_question):
                 raise ValueError(f"resume question mismatch at row {index}")
+            if record.get("scoring_protocol") != self.scoring_protocol:
+                raise ValueError(f"resume scoring protocol mismatch at row {index}")
+            if record.get("gt") != sample.answer or record.get("options") != sample.options:
+                raise ValueError(f"resume annotation mismatch at row {index}")
+            correct, match_method = self.scorer(record["answer"], sample)
+            if bool(record["correct"]) != bool(correct) or record.get("match_method") != match_method:
+                raise ValueError(f"resume score mismatch at row {index}")
 
         started = time.time()
         preexisting = len(records)
@@ -161,11 +168,7 @@ class EvaluationRunner:
                 evidence_question=sample.question,
                 answer_question=sample.prompt_question,
             )
-            correct, match_method = self.scorer(result.answer, sample) if self.scorer else (
-                multiple_choice_match(result.answer, sample.answer, sample.options)
-                if sample.options
-                else open_ended_match(result.answer, sample.answer)
-            )
+            correct, match_method = self.scorer(result.answer, sample)
             record = {
                 "example_uid": example_uid,
                 "dataset_position": idx,
@@ -175,10 +178,12 @@ class EvaluationRunner:
                 "category": sample.category,
                 "image_paths": sample.image_paths,
                 "answer": result.answer,
+                "raw_answer": result.raw_answer,
                 "gt": sample.answer,
                 "correct": bool(correct),
                 "options": sample.options,
                 "match_method": match_method,
+                "scoring_protocol": self.scoring_protocol,
                 "method": result.method,
                 "timings": result.timings,
                 "selection_status": result.selection.status if result.selection else None,
@@ -222,6 +227,7 @@ class EvaluationRunner:
             "n_correct": correct,
             "accuracy": correct / len(valid) if valid else 0.0,
             "accuracy_percent": 100 * correct / len(valid) if valid else 0.0,
+            "aggregation": "question_micro",
             "wall_time_sec": invocation_wall_time,
             "wall_time_sec_this_invocation": invocation_wall_time,
             "resumed": self.resume,

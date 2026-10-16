@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Sequence
 
 from .anchors import AnchorConfig, resolve_question_anchor
+from .answer_protocols import ANSWER_PROTOCOL_ID, prepare_grounded_answer
 from .image_ops import build_overview_views, build_selector_board, open_rgb, selected_regions
 from .json_utils import clean_short_answer
 from .schemas import InferenceResult, SelectionResult
@@ -12,7 +13,7 @@ from .selector import FixedGridSelector
 from .topology_focus import build_topology_preserving_focus_views
 
 # The public full-scene template has its own identity for safe resume checks.
-ANSWER_PROTOCOL_ID = "gazeearth-visible-cot2-v1"
+LEGACY_ANSWER_PROTOCOL_ID = "gazeearth-visible-cot2-v1"
 STAGES = (
     "Question-guided gaze",
     "Topology-preserving foveated mapping",
@@ -65,7 +66,7 @@ class GazeEarthPipeline:
 
     @staticmethod
     def answer_prompt(question: str) -> str:
-        # Shared verbatim by Direct, Overview, and GazeEarth.
+        # Legacy template: unchanged for Direct/Overview; GazeEarth adds guidance.
         return (
             "The visual input contains a global overview and may contain a focused view "
             "derived from the same remote-sensing image. Any labels are neutral "
@@ -77,10 +78,10 @@ class GazeEarthPipeline:
             "End the response with exactly: <answer>your short answer</answer>"
         )
 
-    def _answer(self, question: str, images) -> tuple[str, str, float]:
+    def _answer(self, question: str, images, *, prompt: str | None = None) -> tuple[str, str, float]:
         started = time.perf_counter()
         raw = self.vlm.generate(
-            self.answer_prompt(question),
+            self.answer_prompt(question) if prompt is None else prompt,
             images=images,
             max_new_tokens=self.focus_config.answer_max_new_tokens,
         )
@@ -123,7 +124,7 @@ class GazeEarthPipeline:
                     "visual_input_count": len(source_images),
                     "source_count": len(source_images),
                     "evidence_organization": "native_direct",
-                    "answer_protocol": ANSWER_PROTOCOL_ID,
+                    "answer_protocol": LEGACY_ANSWER_PROTOCOL_ID,
                     "training_free": True,
                 },
             )
@@ -150,7 +151,7 @@ class GazeEarthPipeline:
                     "source_count": len(source_images),
                     "overview_long_side": self.focus_config.overview_long_side,
                     "evidence_organization": "overview_only",
-                    "answer_protocol": ANSWER_PROTOCOL_ID,
+                    "answer_protocol": LEGACY_ANSWER_PROTOCOL_ID,
                     "training_free": True,
                 },
             )
@@ -201,7 +202,12 @@ class GazeEarthPipeline:
             raise AssertionError("topology focus must emit exactly one view per source image")
 
         # Stage 3: Evidence-grounded answering, without selector dialogue history.
-        answer, raw_answer, timings["answer"] = self._answer(answer_question, answer_images)
+        started = time.perf_counter()
+        prompt, answer_images, mapped_target = prepare_grounded_answer(
+            answer_question, answer_images, anchor.to_dict(), view_layout, self.answer_prompt,
+        )
+        timings["answer_preparation"] = time.perf_counter() - started
+        answer, raw_answer, timings["answer"] = self._answer(answer_question, answer_images, prompt=prompt)
         timings["total"] = time.perf_counter() - total_start
         return InferenceResult(
             answer=answer,
@@ -225,6 +231,9 @@ class GazeEarthPipeline:
                 "max_focus_fraction": self.focus_config.max_focus_fraction,
                 "evidence_organization": "single_coordinate_source_resolved_topology_focus",
                 "answer_protocol": ANSWER_PROTOCOL_ID,
+                "actual_answer_prompt": prompt,
+                "artificial_target_outline": mapped_target is not None,
+                "mapped_target": mapped_target,
                 "model_interface": "FrozenVLM.generate(prompt, images)",
                 "training_free": True,
                 "dataset_or_question_type_branch": False,
