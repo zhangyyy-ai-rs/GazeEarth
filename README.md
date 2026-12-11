@@ -111,7 +111,6 @@ If you find GazeEarth useful in your research, please consider citing our paper:
   journal={arXiv preprint arXiv:2609.31747},
   year={2026}
 }
-}
 ```
 
 ## <img src="figure/icons/acknowledgements.png" width="32" height="32" align="absmiddle" alt=""> Acknowledgements
