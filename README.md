@@ -105,14 +105,12 @@ python scripts/infer.py --images path/to/image.jpg --question "What is shown?"
 If you find GazeEarth useful in your research, please consider citing our paper:
 
 ```bibtex
-@misc{zhang2026gazeearth,
-  title         = {The Earth in One Gaze: Training-Free Active Focus for {UHR} Remote Sensing Understanding},
-  author        = {Yao Zhang and Pengyu Dai and Wei Guo and Jian Liang and Jian Song and Yafei Ou and Hongruixuan Chen and Naoto Yokoya},
-  year          = {2026},
-  eprint        = {2609.31747},
-  archivePrefix = {arXiv},
-  primaryClass  = {cs.CV},
-  url           = {https://arxiv.org/abs/2609.31747}
+@article{zhang2026earth,
+  title={The Earth in One Gaze: Training-Free Active Focus for UHR Remote Sensing Understanding},
+  author={Zhang, Yao and Dai, Pengyu and Guo, Wei and Liang, Jian and Song, Jian and Ou, Yafei and Chen, Hongruixuan and Yokoya, Naoto},
+  journal={arXiv preprint arXiv:2609.31747},
+  year={2026}
+}
 }
 ```
 
